@@ -123,38 +123,38 @@ public class PhotoOrganiser {
             LOGGER.error("No strategy could be used to extract photo info for file {}", filePath.getFileName());
         } else if (dateTakenStrategy.equals(photoInfo.getStrategy())
                 || videoDateTakenStrategy.equals(photoInfo.getStrategy())) {
-            moveAndRenamePhoto(photoInfo);
+            moveAndRenameMediaFile(photoInfo);
         } else if (nameStrategy.equals(photoInfo.getStrategy())
                 || videoNameStrategy.equals(photoInfo.getStrategy())) {
-            moveRenameAndSetDateTakenForPhoto(photoInfo);
+            moveRenameAndSetDateTakenForMediaFile(photoInfo);
         }
     }
 
-    private void moveAndRenamePhoto(PhotoInfo photoInfo) throws IOException {
-        String outputPhotoDirectory = buildOutputPhotoDirectory(photoInfo);
-        String outputPhotoName = buildOutputPhotoName(photoInfo);
+    private void moveAndRenameMediaFile(PhotoInfo photoInfo) throws IOException {
+        String outputDirectory = buildOutputDirectory(photoInfo);
+        String outputFileName = buildOutputFileName(photoInfo);
 
-        moveAndRenameFile(photoInfo.getFilePath(), outputPhotoDirectory, outputPhotoName);
+        moveAndRenameFile(photoInfo.getFilePath(), outputDirectory, outputFileName);
 
-        LOGGER.info("Photo {} moved to: {}", outputPhotoName, outputPhotoDirectory);
+        LOGGER.info("File {} moved to: {}", outputFileName, outputDirectory);
     }
 
-    private void moveRenameAndSetDateTakenForPhoto(PhotoInfo photoInfo) throws IOException {
-        String outputPhotoDirectory = buildOutputPhotoDirectory(photoInfo);
-        String outputPhotoName = buildOutputPhotoName(photoInfo);
+    private void moveRenameAndSetDateTakenForMediaFile(PhotoInfo photoInfo) throws IOException {
+        String outputDirectory = buildOutputDirectory(photoInfo);
+        String outputFileName = buildOutputFileName(photoInfo);
         String dateTakenString = getStringFromDateTaken(photoInfo.getDateTaken());
 
-        boolean result = copyRenameAndSetDateTakenForPhoto(photoInfo.getFilePath(), outputPhotoDirectory, outputPhotoName, dateTakenString, photoInfo.getDateTaken());
+        boolean result = copyRenameAndSetDateTakenForMediaFile(photoInfo.getFilePath(), outputDirectory, outputFileName, dateTakenString, photoInfo.getDateTaken());
 
-        // if the date taken was set and photo copied then delete the original file
+        // if the date taken was set and file copied then delete the original file
         if (result) {
             Files.delete(Paths.get(photoInfo.getFilePath()));
 
-            LOGGER.info("Photo {} moved to: {}", outputPhotoName, outputPhotoDirectory);
+            LOGGER.info("File {} moved to: {}", outputFileName, outputDirectory);
         }
     }
 
-    private boolean copyRenameAndSetDateTakenForPhoto(String sourceFilePath,
+    private boolean copyRenameAndSetDateTakenForMediaFile(String sourceFilePath,
                                                       String destinationDirectory,
                                                       String newFileName,
                                                       String dateTakenString,
@@ -265,6 +265,10 @@ public class PhotoOrganiser {
         return fileExtension;
     }
 
+    private boolean isVideoStrategy(PhotoInfoStrategy strategy) {
+        return videoDateTakenStrategy.equals(strategy) || videoNameStrategy.equals(strategy);
+    }
+
     private boolean isValidExtension(String fileName) {
         String fileExtension = extractExtension(fileName);
 
@@ -272,7 +276,7 @@ public class PhotoOrganiser {
                 .anyMatch(ext -> ext.equalsIgnoreCase(fileExtension));
     }
 
-    private String buildOutputPhotoDirectory(PhotoInfo photoInfo) {
+    private String buildOutputDirectory(PhotoInfo photoInfo) {
         Calendar calendar = Calendar.getInstance();
         calendar.setTime(photoInfo.getDateTaken());
 
@@ -281,7 +285,7 @@ public class PhotoOrganiser {
         return photoManagerConfig.getOutputPath() + "\\" + year;
     }
 
-    private String buildOutputPhotoName(PhotoInfo photoInfo) {
+    private String buildOutputFileName(PhotoInfo photoInfo) {
         Calendar calendar = Calendar.getInstance();
         calendar.setTime(photoInfo.getDateTaken());
 
@@ -302,6 +306,10 @@ public class PhotoOrganiser {
         // Generate a random UUID
         UUID uuid = UUID.randomUUID();
         String uuidString = uuid.toString();
+
+        if (isVideoStrategy(photoInfo.getStrategy())) {
+            sb.append("v_");
+        }
 
         sb.append("Month_").append(monthString).append("_Day_")
                 .append(dayString).append("_");
