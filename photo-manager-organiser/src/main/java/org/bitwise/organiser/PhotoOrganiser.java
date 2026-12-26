@@ -82,7 +82,7 @@ public class PhotoOrganiser {
 
         Files.walkFileTree(inputDirectory, new SimpleFileVisitor<>() {
             @Override
-            public FileVisitResult visitFile(Path filePath, BasicFileAttributes attrs) throws IOException {
+            public FileVisitResult visitFile(Path filePath, BasicFileAttributes attrs) {
                 if (attrs.isDirectory()) {
                     return FileVisitResult.CONTINUE;
                 }
@@ -92,34 +92,42 @@ public class PhotoOrganiser {
                     return FileVisitResult.CONTINUE;
                 }
 
-                LOGGER.info("Processing file: " + filePath.getFileName());
-
-                PhotoInfo photoInfo = null;
-
-                for (PhotoInfoStrategy strategy : strategies) {
-                    photoInfo = strategy.extractPhotoInfoFromFile(filePath, attrs);
-
-                    if (photoInfo == null) {
-                        LOGGER.warn("Could not extract photo info using {}", strategy);
-                    } else {
-                        LOGGER.info("Extracted photo info using {}: {}", strategy, photoInfo);
-                        break;
-                    }
-                }
-
-                if (photoInfo == null) {
-                    LOGGER.error("No strategy could be used to extract photo info for file {}", filePath.getFileName());
-                } else if (dateTakenStrategy.equals(photoInfo.getStrategy())
-                        || videoDateTakenStrategy.equals(photoInfo.getStrategy())) {
-                    moveAndRenamePhoto(photoInfo);
-                } else if (nameStrategy.equals(photoInfo.getStrategy())
-                        || videoNameStrategy.equals(photoInfo.getStrategy())) {
-                    moveRenameAndSetDateTakenForPhoto(photoInfo);
+                try {
+                    processFile(filePath, attrs);
+                } catch (Exception e) {
+                    LOGGER.error("Skipping file {} due to error: {}", filePath.getFileName(), e.getMessage(), e);
                 }
 
                 return FileVisitResult.CONTINUE;
             }
         });
+    }
+
+    private void processFile(Path filePath, BasicFileAttributes attrs) throws IOException {
+        LOGGER.info("Processing file: " + filePath.getFileName());
+
+        PhotoInfo photoInfo = null;
+
+        for (PhotoInfoStrategy strategy : strategies) {
+            photoInfo = strategy.extractPhotoInfoFromFile(filePath, attrs);
+
+            if (photoInfo == null) {
+                LOGGER.warn("Could not extract photo info using {}", strategy);
+            } else {
+                LOGGER.info("Extracted photo info using {}: {}", strategy, photoInfo);
+                break;
+            }
+        }
+
+        if (photoInfo == null) {
+            LOGGER.error("No strategy could be used to extract photo info for file {}", filePath.getFileName());
+        } else if (dateTakenStrategy.equals(photoInfo.getStrategy())
+                || videoDateTakenStrategy.equals(photoInfo.getStrategy())) {
+            moveAndRenamePhoto(photoInfo);
+        } else if (nameStrategy.equals(photoInfo.getStrategy())
+                || videoNameStrategy.equals(photoInfo.getStrategy())) {
+            moveRenameAndSetDateTakenForPhoto(photoInfo);
+        }
     }
 
     private void moveAndRenamePhoto(PhotoInfo photoInfo) throws IOException {
@@ -241,7 +249,7 @@ public class PhotoOrganiser {
         Files.createDirectories(destinationPath.getParent());
 
         // Move the file and rename it
-        Files.move(sourcePath, destinationPath);
+        Files.move(sourcePath, destinationPath, StandardCopyOption.REPLACE_EXISTING);
     }
 
     private String extractExtension(String fileName) {

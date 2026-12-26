@@ -51,7 +51,7 @@ public class PhotoDuplicateFinder {
 
         Files.walkFileTree(inputDirectory, new SimpleFileVisitor<>() {
             @Override
-            public FileVisitResult visitFile(Path filePath, BasicFileAttributes attrs) throws IOException {
+            public FileVisitResult visitFile(Path filePath, BasicFileAttributes attrs) {
                 if (attrs.isDirectory()) {
                     return FileVisitResult.CONTINUE;
                 }
@@ -61,34 +61,42 @@ public class PhotoDuplicateFinder {
                     return FileVisitResult.CONTINUE;
                 }
 
-                LOGGER.info("Processing file: " + filePath.getFileName());
-
-                PhotoInfo photoInfo = dateTakenStrategy.extractPhotoInfoFromFile(filePath, attrs);
-
-                if (photoInfo == null) {
-                    LOGGER.error("Could not extract photo info using {}", dateTakenStrategy);
-                } else {
-                    LOGGER.info("Extracted photo info using {}: {}", dateTakenStrategy, photoInfo);
-
-                    String dateTakenString = dateFormat.format(photoInfo.getDateTaken());
-                    PhotoDuplicateKey photoDuplicateKey = new PhotoDuplicateKey(dateTakenString, photoInfo.getSize());
-                    List<PhotoInfo> photoInfoList;
-
-                    if (photoDuplicateMap.containsKey(photoDuplicateKey)) {
-                        photoInfoList = photoDuplicateMap.get(photoDuplicateKey);
-
-                        photoInfoList.add(photoInfo);
-                    } else {
-                        photoInfoList = new ArrayList<>();
-                        photoInfoList.add(photoInfo);
-
-                        photoDuplicateMap.put(photoDuplicateKey, photoInfoList);
-                    }
+                try {
+                    processFile(filePath, attrs);
+                } catch (Exception e) {
+                    LOGGER.error("Skipping file {} due to error: {}", filePath.getFileName(), e.getMessage(), e);
                 }
 
                 return FileVisitResult.CONTINUE;
             }
         });
+    }
+
+    private void processFile(Path filePath, BasicFileAttributes attrs) throws IOException {
+        LOGGER.info("Processing file: " + filePath.getFileName());
+
+        PhotoInfo photoInfo = dateTakenStrategy.extractPhotoInfoFromFile(filePath, attrs);
+
+        if (photoInfo == null) {
+            LOGGER.error("Could not extract photo info using {}", dateTakenStrategy);
+        } else {
+            LOGGER.info("Extracted photo info using {}: {}", dateTakenStrategy, photoInfo);
+
+            String dateTakenString = dateFormat.format(photoInfo.getDateTaken());
+            PhotoDuplicateKey photoDuplicateKey = new PhotoDuplicateKey(dateTakenString, photoInfo.getSize());
+            List<PhotoInfo> photoInfoList;
+
+            if (photoDuplicateMap.containsKey(photoDuplicateKey)) {
+                photoInfoList = photoDuplicateMap.get(photoDuplicateKey);
+
+                photoInfoList.add(photoInfo);
+            } else {
+                photoInfoList = new ArrayList<>();
+                photoInfoList.add(photoInfo);
+
+                photoDuplicateMap.put(photoDuplicateKey, photoInfoList);
+            }
+        }
     }
 
     public void printDuplicates() {
