@@ -21,10 +21,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-import javax.annotation.PostConstruct;
+import jakarta.annotation.PostConstruct;
 import java.io.*;
 import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.text.SimpleDateFormat;
 import java.util.Calendar;
 import java.util.Date;
@@ -128,7 +130,7 @@ public class PhotoOrganiser {
         String outputPhotoName = buildOutputPhotoName(photoInfo);
         String dateTakenString = getStringFromDateTaken(photoInfo.getDateTaken());
 
-        boolean result = copyRenameAndSetDateTakenForPhoto(photoInfo.getFilePath(), outputPhotoDirectory, outputPhotoName, dateTakenString);
+        boolean result = copyRenameAndSetDateTakenForPhoto(photoInfo.getFilePath(), outputPhotoDirectory, outputPhotoName, dateTakenString, photoInfo.getDateTaken());
 
         // if the date taken was set and photo copied then delete the original file
         if (result) {
@@ -141,7 +143,8 @@ public class PhotoOrganiser {
     private boolean copyRenameAndSetDateTakenForPhoto(String sourceFilePath,
                                                       String destinationDirectory,
                                                       String newFileName,
-                                                      String dateTakenString) throws IOException {
+                                                      String dateTakenString,
+                                                      Date dateTaken) throws IOException {
         File srcImageFile = Paths.get(sourceFilePath).toFile();
         Path destinationPath = Paths.get(destinationDirectory, newFileName);
         File dstImageFile = Paths.get(destinationPath.toString()).toFile();
@@ -149,18 +152,28 @@ public class PhotoOrganiser {
         // Create the destination directory if it doesn't exist
         Files.createDirectories(destinationPath.getParent());
 
-        try (FileOutputStream fos = new FileOutputStream(dstImageFile);
-             OutputStream os = new BufferedOutputStream(fos)) {
-            TiffOutputSet outputSet = null;
+        if (writeJpegExifDateTaken(srcImageFile, dstImageFile, dateTakenString)) {
+            return true;
+        }
+
+        // EXIF rewriting is only supported for JPEG; for other formats (PNG, BMP, GIF, etc.)
+        // fall back to copying the file as-is and stamping the filesystem date taken instead.
+        return copyFileAndSetFileSystemDateTaken(srcImageFile.toPath(), destinationPath, dateTaken);
+    }
+
+    private boolean writeJpegExifDateTaken(File srcImageFile, File dstImageFile, String dateTakenString) {
+        try {
             ImageMetadata metadata = Imaging.getMetadata(srcImageFile);
-            JpegImageMetadata jpegMetadata = (JpegImageMetadata) metadata;
 
-            if (jpegMetadata != null) {
-                TiffImageMetadata exifMetadata = jpegMetadata.getExif();
+            if (!(metadata instanceof JpegImageMetadata jpegMetadata)) {
+                return false;
+            }
 
-                if (exifMetadata != null) {
-                    outputSet = exifMetadata.getOutputSet();
-                }
+            TiffOutputSet outputSet = null;
+            TiffImageMetadata exifMetadata = jpegMetadata.getExif();
+
+            if (exifMetadata != null) {
+                outputSet = exifMetadata.getOutputSet();
             }
 
             if (outputSet == null) {
@@ -172,13 +185,34 @@ public class PhotoOrganiser {
             exifDirectory.removeField(ExifTagConstants.EXIF_TAG_DATE_TIME_ORIGINAL);
             exifDirectory.add(ExifTagConstants.EXIF_TAG_DATE_TIME_ORIGINAL, dateTakenString);
 
-            ExifRewriter exifRewriter = new ExifRewriter();
-
-            exifRewriter.updateExifMetadataLossless(srcImageFile, os, outputSet);
+            try (FileOutputStream fos = new FileOutputStream(dstImageFile);
+                 OutputStream os = new BufferedOutputStream(fos)) {
+                new ExifRewriter().updateExifMetadataLossless(srcImageFile, os, outputSet);
+            }
 
             return true;
-        } catch (ImageReadException | ImageWriteException e) {
-            LOGGER.warn("Could not set date taken metadata: {}", e.getMessage());
+        } catch (ImageReadException | ImageWriteException | IOException e) {
+            LOGGER.warn("Could not set EXIF date taken metadata for {}: {}", srcImageFile.getName(), e.getMessage());
+        }
+
+        return false;
+    }
+
+    private boolean copyFileAndSetFileSystemDateTaken(Path sourcePath, Path destinationPath, Date dateTaken) {
+        try {
+            Files.copy(sourcePath, destinationPath, StandardCopyOption.REPLACE_EXISTING);
+
+            if (dateTaken != null) {
+                FileTime fileTime = FileTime.fromMillis(dateTaken.getTime());
+                BasicFileAttributeView attributes = Files.getFileAttributeView(destinationPath, BasicFileAttributeView.class);
+                attributes.setTimes(fileTime, fileTime, fileTime);
+            }
+
+            LOGGER.info("EXIF not supported for {}, set file system date taken instead", destinationPath.getFileName());
+
+            return true;
+        } catch (IOException e) {
+            LOGGER.warn("Could not copy file and set date taken metadata: {}", e.getMessage());
         }
 
         return false;
