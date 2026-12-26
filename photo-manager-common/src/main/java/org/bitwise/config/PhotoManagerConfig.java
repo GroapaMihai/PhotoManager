@@ -16,5 +16,7 @@ public class PhotoManagerConfig {
 
     private List<String> extensions;
 
-    private List<String> nameRegexList;
+    private List<String> photoNameRegexList;
+
+    private List<String> videoNameRegexList;
 }

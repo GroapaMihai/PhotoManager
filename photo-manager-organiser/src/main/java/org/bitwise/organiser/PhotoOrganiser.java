@@ -16,6 +16,7 @@ import org.bitwise.strategy.PhotoInfoStrategy;
 import org.bitwise.strategy.impl.PhotoInfoDateTakenStrategy;
 import org.bitwise.strategy.impl.PhotoInfoNameStrategy;
 import org.bitwise.strategy.impl.VideoInfoDateTakenStrategy;
+import org.bitwise.strategy.impl.VideoInfoNameStrategy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -46,22 +47,27 @@ public class PhotoOrganiser {
 
     private final VideoInfoDateTakenStrategy videoDateTakenStrategy;
 
+    private final VideoInfoNameStrategy videoNameStrategy;
+
     private final PhotoInfoStrategy[] strategies;
 
     @Autowired
     public PhotoOrganiser(PhotoManagerConfig photoManagerConfig,
                           PhotoInfoDateTakenStrategy dateTakenStrategy,
                           PhotoInfoNameStrategy nameStrategy,
-                          VideoInfoDateTakenStrategy videoDateTakenStrategy) {
+                          VideoInfoDateTakenStrategy videoDateTakenStrategy,
+                          VideoInfoNameStrategy videoNameStrategy) {
         this.photoManagerConfig = photoManagerConfig;
         this.dateTakenStrategy = dateTakenStrategy;
         this.nameStrategy = nameStrategy;
         this.videoDateTakenStrategy = videoDateTakenStrategy;
+        this.videoNameStrategy = videoNameStrategy;
 
         this.strategies = new PhotoInfoStrategy[] {
             this.dateTakenStrategy,
-            this.nameStrategy
-            //this.videoDateTakenStrategy
+            this.videoDateTakenStrategy,
+            this.nameStrategy,
+            this.videoNameStrategy
         };
     }
 
@@ -103,12 +109,12 @@ public class PhotoOrganiser {
 
                 if (photoInfo == null) {
                     LOGGER.error("No strategy could be used to extract photo info for file {}", filePath.getFileName());
-                } else if (dateTakenStrategy.equals(photoInfo.getStrategy())) {
+                } else if (dateTakenStrategy.equals(photoInfo.getStrategy())
+                        || videoDateTakenStrategy.equals(photoInfo.getStrategy())) {
                     moveAndRenamePhoto(photoInfo);
-                } else if (nameStrategy.equals(photoInfo.getStrategy())) {
+                } else if (nameStrategy.equals(photoInfo.getStrategy())
+                        || videoNameStrategy.equals(photoInfo.getStrategy())) {
                     moveRenameAndSetDateTakenForPhoto(photoInfo);
-                } else if (videoDateTakenStrategy.equals(photoInfo.getStrategy())) {
-
                 }
 
                 return FileVisitResult.CONTINUE;
@@ -152,13 +158,19 @@ public class PhotoOrganiser {
         // Create the destination directory if it doesn't exist
         Files.createDirectories(destinationPath.getParent());
 
-        if (writeJpegExifDateTaken(srcImageFile, dstImageFile, dateTakenString)) {
+        if (isJpegFile(srcImageFile.getName()) && writeJpegExifDateTaken(srcImageFile, dstImageFile, dateTakenString)) {
             return true;
         }
 
-        // EXIF rewriting is only supported for JPEG; for other formats (PNG, BMP, GIF, etc.)
+        // EXIF rewriting is only supported for JPEG; for other formats (PNG, BMP, GIF, MP4, etc.)
         // fall back to copying the file as-is and stamping the filesystem date taken instead.
         return copyFileAndSetFileSystemDateTaken(srcImageFile.toPath(), destinationPath, dateTaken);
+    }
+
+    private boolean isJpegFile(String fileName) {
+        String extension = extractExtension(fileName);
+
+        return "jpg".equalsIgnoreCase(extension) || "jpeg".equalsIgnoreCase(extension);
     }
 
     private boolean writeJpegExifDateTaken(File srcImageFile, File dstImageFile, String dateTakenString) {
@@ -191,7 +203,7 @@ public class PhotoOrganiser {
             }
 
             return true;
-        } catch (ImageReadException | ImageWriteException | IOException e) {
+        } catch (ImageReadException | ImageWriteException | IOException | IllegalArgumentException e) {
             LOGGER.warn("Could not set EXIF date taken metadata for {}: {}", srcImageFile.getName(), e.getMessage());
         }
 

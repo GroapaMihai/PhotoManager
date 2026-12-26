@@ -41,7 +41,7 @@ public class PhotoInfoNameStrategy implements PhotoInfoStrategy {
     }
 
     private Date extractDateFromFileName(String fileName) {
-        for (String nameRegex : photoManagerConfig.getNameRegexList()) {
+        for (String nameRegex : photoManagerConfig.getPhotoNameRegexList()) {
             Pattern pattern = Pattern.compile(nameRegex);
             Matcher matcher = pattern.matcher(fileName);
 

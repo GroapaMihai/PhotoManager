@@ -37,13 +37,19 @@ public class PhotoInfoDateTakenStrategy implements PhotoInfoStrategy {
                 String[] makeArray = jpegMetadata.getExif().getFieldValue(TiffTagConstants.TIFF_TAG_MAKE);
                 String[] modelArray = jpegMetadata.getExif().getFieldValue(TiffTagConstants.TIFF_TAG_MODEL);
                 String[] dateTakenArray = jpegMetadata.getExif().getFieldValue(ExifTagConstants.EXIF_TAG_DATE_TIME_ORIGINAL);
+                Date dateTaken = getDateTakenFromString(dateTakenArray != null && dateTakenArray.length > 0 ? dateTakenArray[0] : null);
+
+                // Fall back to another strategy (e.g. file name) if no date taken could be extracted
+                if (dateTaken == null) {
+                    return null;
+                }
 
                 return PhotoInfo.builder()
                         .filePath(filePath.toString())
                         .deviceMake(makeArray != null && makeArray.length > 0 ? makeArray[0] : null)
                         .deviceModel(modelArray != null && modelArray.length > 0 ? modelArray[0] : null)
                         .size(fileSizeInMB)
-                        .dateTaken(getDateTakenFromString(dateTakenArray != null && dateTakenArray.length > 0 ? dateTakenArray[0] : null))
+                        .dateTaken(dateTaken)
                         .strategy(this)
                         .build();
             }
