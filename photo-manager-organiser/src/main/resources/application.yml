@@ -1,0 +1,13 @@
+photos:
+  input-path: D:\Photos\Input
+  output-path: D:\Photos\Output
+  extensions:
+    - jpg
+    - jpeg
+    - mp4
+    - png
+  name-regex-list:
+    - "IMG-(\\d{4})(\\d{2})(\\d{2}).*"
+    - "Screenshot_(\\d{4})(\\d{2})(\\d{2}).*"
+    - "Year_(\\d{4})_Month_(\\d{2})_Day_(\\d{2}).*"
+#    - "PXL_(\\d{4})(\\d{2})(\\d{2})_(\\d{2})(\\d{2})(\\d{2})(\\d{3}).*"

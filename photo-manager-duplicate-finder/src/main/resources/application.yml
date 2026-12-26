@@ -1,0 +1,5 @@
+photos:
+  input-path: D:\Photos\Output\2024
+  extensions:
+    - jpg
+    - jpeg

@@ -1,0 +1,274 @@
+package org.bitwise.organiser;
+
+import org.apache.commons.imaging.ImageReadException;
+import org.apache.commons.imaging.ImageWriteException;
+import org.apache.commons.imaging.Imaging;
+import org.apache.commons.imaging.common.ImageMetadata;
+import org.apache.commons.imaging.formats.jpeg.JpegImageMetadata;
+import org.apache.commons.imaging.formats.jpeg.exif.ExifRewriter;
+import org.apache.commons.imaging.formats.tiff.TiffImageMetadata;
+import org.apache.commons.imaging.formats.tiff.constants.ExifTagConstants;
+import org.apache.commons.imaging.formats.tiff.write.TiffOutputDirectory;
+import org.apache.commons.imaging.formats.tiff.write.TiffOutputSet;
+import org.bitwise.config.PhotoManagerConfig;
+import org.bitwise.model.PhotoInfo;
+import org.bitwise.strategy.PhotoInfoStrategy;
+import org.bitwise.strategy.impl.PhotoInfoDateTakenStrategy;
+import org.bitwise.strategy.impl.PhotoInfoNameStrategy;
+import org.bitwise.strategy.impl.VideoInfoDateTakenStrategy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import javax.annotation.PostConstruct;
+import java.io.*;
+import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.text.SimpleDateFormat;
+import java.util.Calendar;
+import java.util.Date;
+import java.util.UUID;
+
+@Service
+public class PhotoOrganiser {
+    private static final Logger LOGGER = LoggerFactory.getLogger(PhotoOrganiser.class);
+
+    private final SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy:MM:dd HH:mm:ss");
+
+    private final PhotoManagerConfig photoManagerConfig;
+
+    private final PhotoInfoDateTakenStrategy dateTakenStrategy;
+
+    private final PhotoInfoNameStrategy nameStrategy;
+
+    private final VideoInfoDateTakenStrategy videoDateTakenStrategy;
+
+    private final PhotoInfoStrategy[] strategies;
+
+    @Autowired
+    public PhotoOrganiser(PhotoManagerConfig photoManagerConfig,
+                          PhotoInfoDateTakenStrategy dateTakenStrategy,
+                          PhotoInfoNameStrategy nameStrategy,
+                          VideoInfoDateTakenStrategy videoDateTakenStrategy) {
+        this.photoManagerConfig = photoManagerConfig;
+        this.dateTakenStrategy = dateTakenStrategy;
+        this.nameStrategy = nameStrategy;
+        this.videoDateTakenStrategy = videoDateTakenStrategy;
+
+        this.strategies = new PhotoInfoStrategy[] {
+            this.dateTakenStrategy,
+            this.nameStrategy
+            //this.videoDateTakenStrategy
+        };
+    }
+
+    @PostConstruct
+    public void logConfigInfo() {
+        LOGGER.info("Configuration: {}", photoManagerConfig);
+        LOGGER.info("Strategies: {}", (Object) strategies);
+    }
+
+    public void organise() throws IOException {
+        Path inputDirectory = Paths.get(photoManagerConfig.getInputPath());
+
+        Files.walkFileTree(inputDirectory, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult visitFile(Path filePath, BasicFileAttributes attrs) throws IOException {
+                if (attrs.isDirectory()) {
+                    return FileVisitResult.CONTINUE;
+                }
+
+                if (!isValidExtension(filePath.getFileName().toString())) {
+                    LOGGER.warn("Skipping file of unknown type: {}", filePath.getFileName());
+                    return FileVisitResult.CONTINUE;
+                }
+
+                LOGGER.info("Processing file: " + filePath.getFileName());
+
+                PhotoInfo photoInfo = null;
+
+                for (PhotoInfoStrategy strategy : strategies) {
+                    photoInfo = strategy.extractPhotoInfoFromFile(filePath, attrs);
+
+                    if (photoInfo == null) {
+                        LOGGER.warn("Could not extract photo info using {}", strategy);
+                    } else {
+                        LOGGER.info("Extracted photo info using {}: {}", strategy, photoInfo);
+                        break;
+                    }
+                }
+
+                if (photoInfo == null) {
+                    LOGGER.error("No strategy could be used to extract photo info for file {}", filePath.getFileName());
+                } else if (dateTakenStrategy.equals(photoInfo.getStrategy())) {
+                    moveAndRenamePhoto(photoInfo);
+                } else if (nameStrategy.equals(photoInfo.getStrategy())) {
+                    moveRenameAndSetDateTakenForPhoto(photoInfo);
+                } else if (videoDateTakenStrategy.equals(photoInfo.getStrategy())) {
+
+                }
+
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
+
+    private void moveAndRenamePhoto(PhotoInfo photoInfo) throws IOException {
+        String outputPhotoDirectory = buildOutputPhotoDirectory(photoInfo);
+        String outputPhotoName = buildOutputPhotoName(photoInfo);
+
+        moveAndRenameFile(photoInfo.getFilePath(), outputPhotoDirectory, outputPhotoName);
+
+        LOGGER.info("Photo {} moved to: {}", outputPhotoName, outputPhotoDirectory);
+    }
+
+    private void moveRenameAndSetDateTakenForPhoto(PhotoInfo photoInfo) throws IOException {
+        String outputPhotoDirectory = buildOutputPhotoDirectory(photoInfo);
+        String outputPhotoName = buildOutputPhotoName(photoInfo);
+        String dateTakenString = getStringFromDateTaken(photoInfo.getDateTaken());
+
+        boolean result = copyRenameAndSetDateTakenForPhoto(photoInfo.getFilePath(), outputPhotoDirectory, outputPhotoName, dateTakenString);
+
+        // if the date taken was set and photo copied then delete the original file
+        if (result) {
+            Files.delete(Paths.get(photoInfo.getFilePath()));
+
+            LOGGER.info("Photo {} moved to: {}", outputPhotoName, outputPhotoDirectory);
+        }
+    }
+
+    private boolean copyRenameAndSetDateTakenForPhoto(String sourceFilePath,
+                                                      String destinationDirectory,
+                                                      String newFileName,
+                                                      String dateTakenString) throws IOException {
+        File srcImageFile = Paths.get(sourceFilePath).toFile();
+        Path destinationPath = Paths.get(destinationDirectory, newFileName);
+        File dstImageFile = Paths.get(destinationPath.toString()).toFile();
+
+        // Create the destination directory if it doesn't exist
+        Files.createDirectories(destinationPath.getParent());
+
+        try (FileOutputStream fos = new FileOutputStream(dstImageFile);
+             OutputStream os = new BufferedOutputStream(fos)) {
+            TiffOutputSet outputSet = null;
+            ImageMetadata metadata = Imaging.getMetadata(srcImageFile);
+            JpegImageMetadata jpegMetadata = (JpegImageMetadata) metadata;
+
+            if (jpegMetadata != null) {
+                TiffImageMetadata exifMetadata = jpegMetadata.getExif();
+
+                if (exifMetadata != null) {
+                    outputSet = exifMetadata.getOutputSet();
+                }
+            }
+
+            if (outputSet == null) {
+                outputSet = new TiffOutputSet();
+            }
+
+            TiffOutputDirectory exifDirectory = outputSet.getOrCreateExifDirectory();
+
+            exifDirectory.removeField(ExifTagConstants.EXIF_TAG_DATE_TIME_ORIGINAL);
+            exifDirectory.add(ExifTagConstants.EXIF_TAG_DATE_TIME_ORIGINAL, dateTakenString);
+
+            ExifRewriter exifRewriter = new ExifRewriter();
+
+            exifRewriter.updateExifMetadataLossless(srcImageFile, os, outputSet);
+
+            return true;
+        } catch (ImageReadException | ImageWriteException e) {
+            LOGGER.warn("Could not set date taken metadata: {}", e.getMessage());
+        }
+
+        return false;
+    }
+
+    private void moveAndRenameFile(String sourceFilePath,
+                                   String destinationDirectory,
+                                   String newFileName) throws IOException {
+        // Create Path objects for source file and destination directory
+        Path sourcePath = Paths.get(sourceFilePath);
+        Path destinationPath = Paths.get(destinationDirectory, newFileName);
+
+        // Create the destination directory if it doesn't exist
+        Files.createDirectories(destinationPath.getParent());
+
+        // Move the file and rename it
+        Files.move(sourcePath, destinationPath);
+    }
+
+    private String extractExtension(String fileName) {
+        String fileExtension = null;
+        int lastIndex = fileName.lastIndexOf('.');
+
+        if (lastIndex > 0) {
+            fileExtension = fileName.substring(lastIndex + 1);
+        } else {
+            LOGGER.warn("Unable to extract extension for file: {}", fileName);
+        }
+
+        return fileExtension;
+    }
+
+    private boolean isValidExtension(String fileName) {
+        String fileExtension = extractExtension(fileName);
+
+        return photoManagerConfig.getExtensions().stream()
+                .anyMatch(ext -> ext.equalsIgnoreCase(fileExtension));
+    }
+
+    private String buildOutputPhotoDirectory(PhotoInfo photoInfo) {
+        Calendar calendar = Calendar.getInstance();
+        calendar.setTime(photoInfo.getDateTaken());
+
+        int year = calendar.get(Calendar.YEAR);
+
+        return photoManagerConfig.getOutputPath() + "\\" + year;
+    }
+
+    private String buildOutputPhotoName(PhotoInfo photoInfo) {
+        Calendar calendar = Calendar.getInstance();
+        calendar.setTime(photoInfo.getDateTaken());
+
+        int month = 1 + calendar.get(Calendar.MONTH);
+        int day = calendar.get(Calendar.DAY_OF_MONTH);
+        int hour = calendar.get(Calendar.HOUR_OF_DAY);
+        int minute = calendar.get(Calendar.MINUTE);
+        int second = calendar.get(Calendar.SECOND);
+
+        StringBuilder sb = new StringBuilder();
+        String monthString = month < 10 ? "0" + month : String.valueOf(month);
+        String dayString = day < 10 ? "0" + day : String.valueOf(day);
+        String hourString = hour == 0 ? null : (hour < 10 ? "0" + hour : String.valueOf(hour));
+        String minuteString = minute == 0 ? null : (minute < 10 ? "0" + minute : String.valueOf(minute));
+        String secondString = second == 0 ? null : (second < 10 ? "0" + second : String.valueOf(second));
+        String fileExtension = extractExtension(photoInfo.getFilePath());
+
+        // Generate a random UUID
+        UUID uuid = UUID.randomUUID();
+        String uuidString = uuid.toString();
+
+        sb.append("Month_").append(monthString).append("_Day_")
+                .append(dayString).append("_");
+
+        if (hourString != null && minuteString != null && secondString != null) {
+            sb.append("Time_")
+                .append(hourString).append("_")
+                .append(minuteString).append("_")
+                .append(secondString).append("_");
+        }
+
+        return sb.append(uuidString, 0, uuidString.indexOf("-"))
+            .append(".").append(fileExtension)
+            .toString();
+    }
+
+    private String getStringFromDateTaken(Date dateTaken) {
+        if (dateTaken == null) {
+            return null;
+        }
+
+        return dateFormat.format(dateTaken);
+    }
+}
